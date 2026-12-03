@@ -1,0 +1,234 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#ffffff" />
+  <title>Recall Studio — Personal &amp; Team Knowledge Hub</title>
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="icon" type="image/png" href="./icons/icon-192.png" />
+  <link rel="apple-touch-icon" href="./icons/icon-192.png" />
+  <link rel="stylesheet" href="./styles.css" />
+  <!-- Free open-source SheetJS Community Edition for client-side .xlsx export -->
+  <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <span class="brand-mark">R</span>
+        <span>Recall Studio</span>
+      </div>
+
+      <div class="topbar-controls">
+        <div class="workspace-pill" title="Switch Personal or Team Workspace">
+          <select id="workspaceSelect" aria-label="Active workspace"></select>
+          <span id="workspaceRoleBadge" class="role-tag">Owner</span>
+        </div>
+        <button id="exportExcelBtn" class="btn" title="Export filtered items to Excel (.xlsx)">Export Excel</button>
+        <button id="settingsBtn" class="btn" title="Google OAuth &amp; Mobile Setup">Setup</button>
+        <button id="authBtn" class="btn btn-primary">Sign in with Google</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- Sync Status Bar -->
+    <div class="status-banner">
+      <div>
+        <span id="syncDot" class="sync-dot"></span>
+        <strong id="syncStatusLabel">Local Mode</strong>
+        <span id="syncStatusDetail"> — Sign in with Google to sync &amp; upload attachments to Google Drive.</span>
+      </div>
+      <div id="driveFolderLinkWrap" class="hidden">
+        <a id="driveFolderLink" href="#" target="_blank" rel="noopener">Open Workspace in Drive ↗</a>
+      </div>
+    </div>
+
+    <!-- Dashboard KPIs -->
+    <section class="kpi-grid" aria-label="Dashboard Summary">
+      <div class="kpi-card">
+        <div class="kpi-label">Saved Items</div>
+        <div class="kpi-value" id="kpiTotal">0</div>
+        <div class="kpi-sub" id="kpiPlatforms">YouTube · IG · LinkedIn · Web</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Auto-Organized</div>
+        <div class="kpi-value" id="kpiParsed">0</div>
+        <div class="kpi-sub">Deterministic rules complete</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Needs AI / Review</div>
+        <div class="kpi-value" id="kpiNeedsAi">0</div>
+        <div class="kpi-sub">Optional AI enrichment queue</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Extracted Prompts</div>
+        <div class="kpi-value" id="kpiPrompts">0</div>
+        <div class="kpi-sub">Ready to copy &amp; reuse</div>
+      </div>
+    </section>
+
+    <!-- Quick Capture Card -->
+    <section id="captureCard" class="card">
+      <div class="card-header">
+        <h2 class="card-title">Save Single or Multiple URLs</h2>
+        <span id="readonlyNotice" class="badge badge-needs_ai hidden">View-only workspace</span>
+      </div>
+
+      <form id="captureForm">
+        <div class="form-grid">
+          <div class="form-full">
+            <label class="field-label" for="urlsInput">URLs (paste one or multiple links separated by new lines)</label>
+            <textarea id="urlsInput" placeholder="https://www.youtube.com/watch?v=...&#10;https://www.linkedin.com/posts/...&#10;https://www.instagram.com/reel/..." required></textarea>
+          </div>
+
+          <div>
+            <label class="field-label" for="categoryInput">Category (Auto-detects from URL &amp; notes)</label>
+            <select id="categoryInput" class="input"></select>
+          </div>
+
+          <div>
+            <label class="field-label" for="tagsInput">Tags (comma-separated, optional)</label>
+            <input id="tagsInput" type="text" placeholder="e.g. research, hooks, template" />
+          </div>
+
+          <div class="form-full">
+            <label class="field-label" for="notesInput">Notes or Prompts (prefix with <span class="code-inline">Prompt:</span> or wrap in <span class="code-inline">```</span> to auto-extract)</label>
+            <textarea id="notesInput" placeholder="Key takeaway, #hashtags, or Prompt: Act as a UX researcher and..."></textarea>
+          </div>
+        </div>
+
+        <div class="capture-actions">
+          <label class="file-trigger">
+            <input id="attachmentInput" type="file" multiple class="hidden" accept="image/*,.pdf,.doc,.docx,.txt,.md,.xlsx,.csv" />
+            <span class="btn btn-sm">+ Attach Image / Doc (Drive)</span>
+            <span id="attachmentCount" class="item-url"></span>
+          </label>
+
+          <button id="saveBtn" type="submit" class="btn btn-primary">Save &amp; Organize</button>
+        </div>
+        <div id="pendingAttachments" class="file-chips"></div>
+      </form>
+    </section>
+
+    <!-- Desktop Tabs -->
+    <nav class="tabs desktop-tabs" aria-label="Views">
+      <button class="tab-btn active" data-tab="items">Saved Library</button>
+      <button class="tab-btn" data-tab="prompts">Extracted Prompts</button>
+      <button class="tab-btn" data-tab="ai">AI Queue (Optional)</button>
+      <button class="tab-btn" data-tab="workspaces">Workspaces &amp; Permissions</button>
+    </nav>
+
+    <!-- View: Saved Library -->
+    <section id="view-items">
+      <div class="toolbar">
+        <div class="search-wrap">
+          <input id="searchInput" type="search" placeholder="Search titles, URLs, notes, tags, or prompts... (press /)" />
+        </div>
+        <select id="platformFilter" class="input" style="width:auto;">
+          <option value="All">All Platforms</option>
+          <option value="YouTube">YouTube</option>
+          <option value="Instagram">Instagram</option>
+          <option value="LinkedIn">LinkedIn</option>
+          <option value="Website">Website</option>
+        </select>
+        <select id="categoryFilter" class="input" style="width:auto;"></select>
+        <select id="statusFilter" class="input" style="width:auto;">
+          <option value="All">All Statuses</option>
+          <option value="parsed">Organized</option>
+          <option value="needs_ai">Needs AI</option>
+          <option value="saved">Saved</option>
+        </select>
+      </div>
+      <div id="itemsGrid" class="items-grid"></div>
+    </section>
+
+    <!-- View: Extracted Prompts -->
+    <section id="view-prompts" class="hidden">
+      <div id="promptsGrid" class="items-grid"></div>
+    </section>
+
+    <!-- View: AI Queue (Clearly separated optional AI layer) -->
+    <section id="view-ai" class="hidden">
+      <div class="card">
+        <h3 class="card-title" style="margin-bottom:6px;">What Works Automatically vs. What Requires AI</h3>
+        <p class="item-notes">Recall Studio automatically detects platforms, fetches free YouTube titles/thumbnails, extracts #hashtags, classifies keywords, and pulls explicit prompts from your notes with zero paid APIs. Items below still benefit from AI understanding (e.g., summarizing a video transcript or reading an Instagram/LinkedIn post behind a login wall). Click <strong>Copy AI Prompt</strong> on any card to analyze it in any free AI chat, then paste the result back into Notes.</p>
+      </div>
+      <div id="aiQueueGrid" class="items-grid"></div>
+    </section>
+
+    <!-- View: Workspaces & Permissions -->
+    <section id="view-workspaces" class="hidden">
+      <div class="form-grid">
+        <div class="card">
+          <h3 class="card-title" style="margin-bottom:8px;">Create Team Workspace</h3>
+          <p class="item-notes" style="margin-bottom:12px;">Creates a dedicated folder in your Google Drive. Share that folder in Drive as <strong>Viewer</strong> (read-only) or <strong>Editor</strong> (collaborate) and give teammates the Folder ID.</p>
+          <div style="display:flex; gap:8px;">
+            <input id="newWorkspaceName" type="text" placeholder="e.g. Marketing Team" />
+            <button id="createTeamBtn" class="btn btn-primary">Create</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <h3 class="card-title" style="margin-bottom:8px;">Join Shared Team Workspace</h3>
+          <p class="item-notes" style="margin-bottom:12px;">Paste a teammate's Google Drive Folder ID (the part after <span class="code-inline">/folders/</span> in the Drive URL). Permissions are enforced automatically from Drive.</p>
+          <div style="display:flex; gap:8px; flex-wrap:wrap;">
+            <input id="joinFolderId" type="text" placeholder="Drive Folder ID or URL" style="flex:1;" />
+            <button id="joinTeamBtn" class="btn">Join</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3 class="card-title" style="margin-bottom:10px;">Your Workspaces</h3>
+        <div id="workspaceList" class="items-grid"></div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Mobile Bottom Navigation -->
+  <nav class="mobile-nav" aria-label="Mobile Navigation">
+    <button class="active" data-tab="items">Library</button>
+    <button data-tab="prompts">Prompts</button>
+    <button data-tab="ai">AI Queue</button>
+    <button data-tab="workspaces">Teams</button>
+  </nav>
+
+  <!-- Setup & Settings Modal -->
+  <div id="settingsModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
+    <div class="modal">
+      <div class="card-header">
+        <h3 id="settingsTitle">Recall Studio Setup</h3>
+        <button id="closeSettingsBtn" class="btn btn-sm btn-ghost">Close</button>
+      </div>
+      <p>Paste your free <strong>Google OAuth 2.0 Web Client ID</strong> from Google Cloud Console to enable Google login and Google Drive sync.</p>
+
+      <label class="field-label" for="clientIdInput">Google OAuth Client ID</label>
+      <input id="clientIdInput" type="text" placeholder="1234567890-xxxxx.apps.googleusercontent.com" />
+
+      <p style="margin-top:10px;">Add this exact origin to <strong>Authorized JavaScript origins</strong> in Google Cloud Console:</p>
+      <div style="display:flex; gap:8px; align-items:center; margin-bottom:16px;">
+        <span id="currentOriginDisplay" class="code-inline" style="flex:1; padding:6px 8px;"></span>
+        <button id="copyOriginBtn" class="btn btn-sm">Copy</button>
+      </div>
+
+      <div class="prompt-box" style="margin-bottom:16px;">
+        <strong>Mobile Share-to-App Flow</strong>
+        <ul style="margin:6px 0 0 18px; padding:0; font-size:12.5px; color:var(--text-secondary);">
+          <li><strong>Android (Chrome):</strong> Tap <em>Install app</em> in Chrome's menu. Recall Studio automatically appears in your native Android Share Sheet.</li>
+          <li><strong>iPhone (Safari):</strong> Tap <em>Share → Add to Home Screen</em>. For Share Sheet saving, create a 2-step Apple Shortcut: <em>Receive URLs from Share Sheet → Open URL</em> <span class="code-inline" id="iosShortcutUrl"></span>.</li>
+        </ul>
+      </div>
+
+      <div style="display:flex; justify-content:flex-end; gap:8px;">
+        <button id="saveSettingsBtn" class="btn btn-primary">Save Client ID</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>
