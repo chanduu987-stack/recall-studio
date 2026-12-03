@@ -604,7 +604,7 @@ function renderItems() {
           <strong>Prompt:</strong> ${escapeHtml(p)}
         </div>
       `).join("") : ""}
-      ${item.aiReason ? `<div class="ai-note">${escapeHtml(item.aiReason)}</div>` : ""}
+      ${item.aiReason ? `<div class="ai-note"><div>${escapeHtml(item.aiReason)}</div>${ws.canEdit ? `<button class="btn btn-sm btn-primary" style="margin-top:8px;" data-voice="${item.id}">🎙️ Capture Audio → Content &amp; Prompt</button>` : ""}</div>` : ""}
       <div class="pills">
         <span class="tag-pill">${escapeHtml(item.category)}</span>
         ${(item.tags || []).map((t) => `<span class="tag-pill">#${escapeHtml(t)}</span>`).join("")}
@@ -910,26 +910,39 @@ async function applyVoiceToTarget() {
   }
 
   const formatted = buildPromptFromTranscript(transcript, mode, item.platform);
-  item.notes = item.notes ? `${item.notes.trim()}\n\n${formatted}` : formatted;
+  // Save clean spoken transcript into Extracted Content
+  item.extractedContent = item.extractedContent
+    ? `${item.extractedContent.trim()} ${transcript}`
+    : transcript;
+
+  if (mode === "notes_only") {
+    item.notes = item.notes ? `${item.notes.trim()}\n\n${transcript}` : transcript;
+  }
 
   const platformInfo = detectPlatform(item.url);
   const org = autoOrganize({
     url: item.url,
     title: item.title,
-    notes: item.notes,
+    notes: [item.notes, item.extractedContent, formatted].filter(Boolean).join("\n"),
     explicitCategory: item.category === "General" ? "Auto" : item.category,
     explicitTags: item.tags || []
   });
+
+  const mergedPrompts = Array.from(
+    new Set([...(item.extractedPrompts || []), ...org.extractedPrompts])
+  );
+
   const proc = evaluateProcessingStatus({
     platformInfo,
     metadata: item.thumbnail ? { title: item.title } : null,
     notes: item.notes,
-    extractedPrompts: org.extractedPrompts
+    extractedContent: item.extractedContent,
+    extractedPrompts: mergedPrompts
   });
 
   item.category = org.category;
-  item.tags = org.tags;
-  item.extractedPrompts = org.extractedPrompts;
+  item.tags = mergedPrompts.length && !org.tags.includes("prompt") ? [...org.tags, "prompt"] : org.tags;
+  item.extractedPrompts = mergedPrompts;
   item.status = proc.status;
   item.aiReason = proc.aiReason;
 

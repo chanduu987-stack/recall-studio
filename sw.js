@@ -1,5 +1,5 @@
 // Recall Studio Service Worker — Network-First App Shell Cache (v2)
-const CACHE_NAME = "recall-studio-v3";
+const CACHE_NAME = "recall-studio-v4";
 const SHELL_ASSETS = [
   "./",
   "./index.html",
