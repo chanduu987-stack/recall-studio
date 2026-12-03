@@ -100,11 +100,14 @@
         </div>
 
         <div class="capture-actions">
-          <label class="file-trigger">
-            <input id="attachmentInput" type="file" multiple class="hidden" accept="image/*,.pdf,.doc,.docx,.txt,.md,.xlsx,.csv" />
-            <span class="btn btn-sm">+ Attach Image / Doc (Drive)</span>
-            <span id="attachmentCount" class="item-url"></span>
-          </label>
+          <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+            <label class="file-trigger">
+              <input id="attachmentInput" type="file" multiple class="hidden" accept="image/*,.pdf,.doc,.docx,.txt,.md,.xlsx,.csv" />
+              <span class="btn btn-sm">+ Attach Image / Doc (Drive)</span>
+              <span id="attachmentCount" class="item-url"></span>
+            </label>
+            <button id="captureVoiceBtn" type="button" class="btn btn-sm" title="Capture voice from speakers or mic into a text prompt">🎙️ Voice to Prompt</button>
+          </div>
 
           <button id="saveBtn" type="submit" class="btn btn-primary">Save &amp; Organize</button>
         </div>
@@ -223,6 +226,86 @@
 
       <div style="display:flex; justify-content:flex-end; gap:8px;">
         <button id="saveSettingsBtn" class="btn btn-primary">Save Client ID</button>
+      </div>
+    </div>
+  </div>
+
+
+  <!-- Voice Capture to Text Prompt Modal -->
+  <div id="voiceModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="voiceModalTitle">
+    <div class="modal">
+      <div class="card-header">
+        <h3 id="voiceModalTitle">🎙️ Capture Voice → Text Prompt</h3>
+        <button id="closeVoiceBtn" class="btn btn-sm btn-ghost">Close</button>
+      </div>
+      <p id="voiceTargetLabel">Play the Reel/video on speakers or speak your summary aloud. Recall Studio transcribes live for free using your browser's Speech Recognition.</p>
+
+      <div class="form-grid" style="margin-bottom:10px;">
+        <div>
+          <label class="field-label" for="voiceLangSelect">Spoken Language</label>
+          <select id="voiceLangSelect" class="input">
+            <option value="en-IN">English (India)</option>
+            <option value="en-US">English (US)</option>
+            <option value="en-GB">English (UK)</option>
+            <option value="hi-IN">Hindi</option>
+            <option value="te-IN">Telugu</option>
+            <option value="ta-IN">Tamil</option>
+          </select>
+        </div>
+        <div>
+          <label class="field-label" for="voiceModeSelect">Output Format</label>
+          <select id="voiceModeSelect" class="input">
+            <option value="actionable">Actionable AI Prompt (Template)</option>
+            <option value="content">Content / Hooks Prompt (Template)</option>
+            <option value="direct">Direct Prompt (Prompt: ...)</option>
+            <option value="notes_only">Save as Plain Notes Only</option>
+          </select>
+        </div>
+      </div>
+
+      <div style="display:flex; gap:8px; align-items:center; margin-bottom:6px; flex-wrap:wrap;">
+        <button id="toggleVoiceRecBtn" type="button" class="btn btn-primary">🎙️ Start Listening</button>
+        <button id="clearVoiceBtn" type="button" class="btn btn-sm">Clear</button>
+      </div>
+      <div id="voiceStatusText" class="voice-status">Ready. Tap Start Listening, then play the Reel or speak.</div>
+      <div id="voiceInterimText" class="voice-interim"></div>
+
+      <label class="field-label" for="voiceTranscriptInput">Captured Transcript (editable before saving)</label>
+      <textarea id="voiceTranscriptInput" style="min-height:110px;" placeholder="Live speech transcript will appear here..."></textarea>
+
+      <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:14px;">
+        <button id="applyVoiceBtn" type="button" class="btn btn-primary">Create Text Prompt &amp; Save</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Edit Saved Card Modal -->
+  <div id="editModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="editModalTitle">
+    <div class="modal">
+      <div class="card-header">
+        <h3 id="editModalTitle">Edit Saved Item</h3>
+        <button id="closeEditBtn" class="btn btn-sm btn-ghost">Close</button>
+      </div>
+      <div class="form-grid">
+        <div class="form-full">
+          <label class="field-label" for="editTitleInput">Title</label>
+          <input id="editTitleInput" type="text" />
+        </div>
+        <div>
+          <label class="field-label" for="editCategoryInput">Category</label>
+          <select id="editCategoryInput" class="input"></select>
+        </div>
+        <div>
+          <label class="field-label" for="editTagsInput">Tags (comma-separated)</label>
+          <input id="editTagsInput" type="text" />
+        </div>
+        <div class="form-full">
+          <label class="field-label" for="editNotesInput">Notes &amp; Prompts (prefix with <span class="code-inline">Prompt:</span> to extract)</label>
+          <textarea id="editNotesInput" style="min-height:120px;"></textarea>
+        </div>
+      </div>
+      <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:14px;">
+        <button id="saveEditBtn" type="button" class="btn btn-primary">Save Changes</button>
       </div>
     </div>
   </div>

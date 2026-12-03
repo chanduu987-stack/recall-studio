@@ -12,6 +12,7 @@ export function exportItemsToExcel(items, workspaceName = "Personal") {
     Tags: (item.tags || []).join(", "),
     Status: formatStatusLabel(item.status),
     Notes: item.notes || "",
+    "Extracted Content": item.extractedContent || "",
     "Extracted Prompts": (item.extractedPrompts || []).join(" | "),
     "AI Note": item.aiReason || "",
     "Drive Attachments": (item.attachments || [])

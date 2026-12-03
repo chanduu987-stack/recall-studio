@@ -96,8 +96,9 @@ export function titleFromUrl(urlStr, platform) {
     const u = new URL(urlStr);
     const segments = u.pathname.split("/").filter(Boolean);
     if (platform === "Instagram") {
-      if (segments[0] === "reel" || segments[0] === "p") {
-        return `Instagram ${segments[0] === "reel" ? "Reel" : "Post"} (${segments[1] || "Saved"})`;
+      if (segments[0] === "reel" || segments[0] === "p" || segments[0] === "share") {
+        const kind = segments[0] === "reel" ? "Reel" : segments[0] === "share" ? "Shared Post" : "Post";
+        return `Instagram ${kind} (${segments[1] || "Saved"})`;
       }
       return `Instagram — ${segments[0] || u.hostname}`;
     }
@@ -247,33 +248,135 @@ export function autoOrganize({ url, title = "", notes = "", explicitCategory = "
 /**
  * Determine processing status and clearly separate deterministic vs AI-needed gaps.
  */
-export function evaluateProcessingStatus({ platformInfo, metadata, notes, extractedPrompts }) {
+export function evaluateProcessingStatus({ platformInfo, metadata, notes = "", extractedPrompts = [], extractedContent = "" }) {
+  const hasRichData = extractedPrompts.length > 0 || notes.trim().length > 20 || extractedContent.length >= 30;
   if (platformInfo.platform === "YouTube" && metadata?.title) {
     return {
-      status: extractedPrompts.length > 0 || notes.trim().length > 20 ? "parsed" : "needs_ai",
-      aiReason:
-        extractedPrompts.length > 0 || notes.trim().length > 20
-          ? ""
-          : "Title & thumbnail fetched automatically. Video transcript summary or hidden prompt extraction requires AI."
+      status: hasRichData ? "parsed" : "needs_ai",
+      aiReason: hasRichData
+        ? ""
+        : "Title & thumbnail fetched automatically. Video transcript summary or hidden prompt extraction requires AI."
     };
   }
   if (platformInfo.platform === "Instagram" || platformInfo.platform === "LinkedIn") {
-    if (notes.trim().length >= 25 || extractedPrompts.length > 0) {
-      return {
-        status: "parsed",
-        aiReason: ""
-      };
+    if (hasRichData) {
+      return { status: "parsed", aiReason: "" };
     }
     return {
       status: "needs_ai",
-      aiReason: `${platformInfo.platform} blocks direct browser scraping. Paste the post caption/notes or use an optional AI connector later to extract insights & prompts.`
+      aiReason: `${platformInfo.platform} blocks direct browser scraping. Use Voice Capture, paste the caption, or use an optional AI connector later.`
     };
   }
+  const hasAnyContent = notes.trim().length > 0 || extractedContent.length >= 30 || extractedPrompts.length > 0;
   return {
-    status: notes.trim().length > 0 ? "parsed" : "saved",
-    aiReason:
-      notes.trim().length > 0
-        ? ""
-        : "Link saved with automatic domain & category detection. Full-page semantic summarization requires AI."
+    status: hasAnyContent ? "parsed" : "saved",
+    aiReason: hasAnyContent
+      ? ""
+      : "Link saved with automatic domain & category detection. Full-page semantic summarization requires AI."
   };
+}
+
+/**
+ * Build a deterministic, ready-to-use text prompt from a captured voice transcript.
+ */
+export function buildPromptFromTranscript(transcript = "", mode = "direct", platform = "clip") {
+  const clean = transcript.replace(/\s+/g, " ").trim();
+  if (!clean) return "";
+  if (mode === "notes_only") return clean;
+  if (mode === "actionable") {
+    return `Prompt: Based on this ${platform} clip, create a clear step-by-step actionable guide and reusable template from these spoken ideas: "${clean}"`;
+  }
+  if (mode === "content") {
+    return `Prompt: Act as a content strategist. Turn these spoken ideas from ${platform} into 3 strong hooks and a structured post: "${clean}"`;
+  }
+  // direct mode
+  return `Prompt: ${clean}`;
+}
+
+/**
+ * Parse Jina Reader Markdown response into clean title, readable content snippet, and full body.
+ */
+export function parseReaderMarkdown(rawMarkdown = "") {
+  if (!rawMarkdown || rawMarkdown.length < 40) return null;
+
+  const titleMatch = rawMarkdown.match(/^Title:\s*(.+)$/m);
+  const title = titleMatch ? titleMatch[1].trim() : "";
+
+  const contentIdx = rawMarkdown.indexOf("Markdown Content:");
+  const body = contentIdx >= 0
+    ? rawMarkdown.slice(contentIdx + "Markdown Content:".length).trim()
+    : rawMarkdown.trim();
+
+  // Strip login/captcha walls that carry no real content
+  if (/log in to instagram|sign in to linkedin|verify you are human|enable javascript to run/i.test(body.slice(0, 400))) {
+    return null;
+  }
+
+  // Extract clean readable paragraphs (skip nav links, images, and boilerplate lines)
+  const lines = body
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => {
+      if (!l || l.length < 25) return false;
+      if (/^(!?\[|\*|\-|#|>|http)/i.test(l) && l.length < 60) return false;
+      return true;
+    })
+    .map((l) =>
+      l
+        .replace(/!\[[^\]]*\]\([^)]*\)/g, "")
+        .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+        .replace(/[*_`#>]+/g, "")
+        .replace(/\s+/g, " ")
+        .trim()
+    )
+    .filter((l) => l.length >= 25);
+
+  const snippet = lines.slice(0, 4).join(" ").slice(0, 560).trim();
+  return {
+    title,
+    body,
+    snippet: snippet ? (snippet.length >= 555 ? snippet + "..." : snippet) : ""
+  };
+}
+
+/**
+ * Fetch free webpage / video page content via keyless Jina Reader (https://r.jina.ai/<url>).
+ * Gracefully returns null on timeout, rate-limit, or login-walled sites.
+ */
+export async function fetchWebContent(urlStr, platformInfo) {
+  // Skip known hard login-walled platforms unless user explicitly retries
+  if (platformInfo.platform === "Instagram") {
+    return null;
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 9000);
+  try {
+    const res = await fetch(`https://r.jina.ai/${urlStr}`, {
+      headers: { "Accept": "text/plain" },
+      signal: controller.signal
+    });
+    if (!res.ok) return null;
+    const text = await res.text();
+    return parseReaderMarkdown(text);
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * Generate a ready-to-use prompt when a website or video URL has extracted title/content
+ * but no explicit "Prompt:" block was written on the page.
+ */
+export function synthesizePromptFromContent({ title, url, platform, extractedContent, author = "" }) {
+  if (!title && !extractedContent) return "";
+  if (extractedContent && extractedContent.length >= 30) {
+    return `Analyze the key ideas from "${title}" (${platform}) and turn them into a practical step-by-step checklist and reusable template based on this excerpt: "${extractedContent.slice(0, 320)}"`;
+  }
+  if (platform === "YouTube" && title) {
+    const by = author ? ` by ${author}` : "";
+    return `Create a structured summary, key actionable takeaways, and reusable workflow prompt inspired by the YouTube video "${title}"${by} (${url}).`;
+  }
+  return "";
 }

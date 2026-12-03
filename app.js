@@ -6,7 +6,11 @@ import {
   titleFromUrl,
   fetchFreeMetadata,
   autoOrganize,
-  evaluateProcessingStatus
+  evaluateProcessingStatus,
+  buildPromptFromTranscript,
+  fetchWebContent,
+  extractPromptsFromText,
+  synthesizePromptFromContent
 } from "./parser.js";
 import { DriveService } from "./drive.js";
 import { exportItemsToExcel, formatStatusLabel } from "./exporter.js";
@@ -57,6 +61,9 @@ function populateCategorySelects() {
   const catInput = $("categoryInput");
   catInput.innerHTML = `<option value="Auto">Auto-detect category</option>` +
     APP_CONFIG.DEFAULT_CATEGORIES.map((c) => `<option value="${c}">${c}</option>`).join("");
+
+  const editCat = $("editCategoryInput");
+  if (editCat) editCat.innerHTML = APP_CONFIG.DEFAULT_CATEGORIES.map((c) => `<option value="${c}">${c}</option>`).join("");
 
   const catFilter = $("categoryFilter");
   catFilter.innerHTML = `<option value="All">All Categories</option>` +
@@ -264,6 +271,27 @@ function bindEvents() {
   $("createTeamBtn").addEventListener("click", handleCreateTeamWorkspace);
   $("joinTeamBtn").addEventListener("click", handleJoinTeamWorkspace);
 
+
+  // Voice Capture Modal & SpeechRecognition
+  $("captureVoiceBtn").addEventListener("click", () => openVoiceModal(null));
+  $("closeVoiceBtn").addEventListener("click", closeVoiceModal);
+  $("voiceModal").addEventListener("click", (e) => {
+    if (e.target === $("voiceModal")) closeVoiceModal();
+  });
+  $("toggleVoiceRecBtn").addEventListener("click", toggleVoiceRecognition);
+  $("clearVoiceBtn").addEventListener("click", () => {
+    $("voiceTranscriptInput").value = "";
+    $("voiceInterimText").textContent = "";
+  });
+  $("applyVoiceBtn").addEventListener("click", applyVoiceToTarget);
+
+  // Edit Card Modal
+  $("closeEditBtn").addEventListener("click", closeEditModal);
+  $("editModal").addEventListener("click", (e) => {
+    if (e.target === $("editModal")) closeEditModal();
+  });
+  $("saveEditBtn").addEventListener("click", saveEditedCard);
+
   // Keyboard shortcut: "/" focuses search
   window.addEventListener("keydown", (e) => {
     if (e.key === "/" && !["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName)) {
@@ -335,14 +363,41 @@ async function handleSaveUrls() {
 
     for (const url of urls) {
       const platformInfo = detectPlatform(url);
-      const metadata = await fetchFreeMetadata(url, platformInfo);
-      const title = metadata?.title || titleFromUrl(url, platformInfo.platform);
-      const org = autoOrganize({ url, title, notes, explicitCategory, explicitTags });
+      const [metadata, webContent] = await Promise.all([
+        fetchFreeMetadata(url, platformInfo),
+        fetchWebContent(url, platformInfo)
+      ]);
+      const title = metadata?.title || webContent?.title || titleFromUrl(url, platformInfo.platform);
+      const extractedContent = webContent?.snippet || "";
+
+      // Extract prompts from user notes AND fetched webpage/video body
+      const pagePrompts = webContent?.body ? extractPromptsFromText(webContent.body) : [];
+      const org = autoOrganize({
+        url,
+        title,
+        notes: [notes, extractedContent].filter(Boolean).join("\n"),
+        explicitCategory,
+        explicitTags
+      });
+
+      const combinedPrompts = Array.from(new Set([...org.extractedPrompts, ...pagePrompts]));
+      if (combinedPrompts.length === 0 && (extractedContent || (platformInfo.platform === "YouTube" && metadata?.title))) {
+        const autoPrompt = synthesizePromptFromContent({
+          title,
+          url,
+          platform: platformInfo.platform,
+          extractedContent,
+          author: metadata?.author || ""
+        });
+        if (autoPrompt) combinedPrompts.push(autoPrompt);
+      }
+
       const proc = evaluateProcessingStatus({
         platformInfo,
         metadata,
         notes,
-        extractedPrompts: org.extractedPrompts
+        extractedContent,
+        extractedPrompts: combinedPrompts
       });
 
       state.items.unshift({
@@ -353,9 +408,10 @@ async function handleSaveUrls() {
         thumbnail: metadata?.thumbnail || "",
         platform: platformInfo.platform,
         category: org.category,
-        tags: org.tags,
+        tags: combinedPrompts.length && !org.tags.includes("prompt") ? [...org.tags, "prompt"] : org.tags,
         notes,
-        extractedPrompts: org.extractedPrompts,
+        extractedContent,
+        extractedPrompts: combinedPrompts,
         status: proc.status,
         aiReason: proc.aiReason,
         attachments: uploadedAttachments,
@@ -447,6 +503,7 @@ function getFilteredItems() {
       item.title,
       item.url,
       item.notes,
+      item.extractedContent,
       item.category,
       item.platform,
       ...(item.tags || []),
@@ -540,6 +597,7 @@ function renderItems() {
       ${item.thumbnail ? `<img class="item-thumb" src="${escapeHtml(item.thumbnail)}" alt="" loading="lazy" />` : ""}
       <h3 class="item-title"><a href="${escapeHtml(item.url)}" target="_blank" rel="noopener">${escapeHtml(item.title)}</a></h3>
       <div class="item-url">${escapeHtml(item.url)}</div>
+      ${item.extractedContent ? `<div class="content-box"><strong>Extracted Content:</strong> ${escapeHtml(item.extractedContent)}</div>` : ""}
       ${item.notes ? `<p class="item-notes">${escapeHtml(item.notes)}</p>` : ""}
       ${item.extractedPrompts?.length ? item.extractedPrompts.map((p) => `
         <div class="prompt-box">
@@ -559,12 +617,22 @@ function renderItems() {
       <div class="item-footer">
         <span>${new Date(item.createdAt).toLocaleDateString()}</span>
         <div class="item-actions">
+          ${ws.canEdit ? `<button class="btn btn-sm" data-voice="${item.id}" title="Capture voice to text prompt">🎙️ Voice</button>` : ""}
+          ${ws.canEdit ? `<button class="btn btn-sm" data-edit="${item.id}">Edit</button>` : ""}
           <a class="btn btn-sm" href="${escapeHtml(item.url)}" target="_blank" rel="noopener">Open ↗</a>
           ${ws.canEdit ? `<button class="btn btn-sm btn-danger" data-delete="${item.id}">Delete</button>` : ""}
         </div>
       </div>
     </article>
   `).join("");
+
+  grid.querySelectorAll("[data-voice]").forEach((btn) => {
+    btn.addEventListener("click", () => openVoiceModal(btn.dataset.voice));
+  });
+
+  grid.querySelectorAll("[data-edit]").forEach((btn) => {
+    btn.addEventListener("click", () => openEditModal(btn.dataset.edit));
+  });
 
   grid.querySelectorAll("[data-delete]").forEach((btn) => {
     btn.addEventListener("click", async () => {
@@ -628,10 +696,17 @@ function renderAiQueue() {
       <div class="ai-note">${escapeHtml(item.aiReason)}</div>
       <div class="item-footer">
         <a class="btn btn-sm" href="${escapeHtml(item.url)}" target="_blank" rel="noopener">Open ↗</a>
-        <button class="btn btn-sm btn-primary" data-ai-copy="${item.id}">Copy AI Prompt</button>
+        <div class="item-actions">
+          <button class="btn btn-sm" data-ai-voice="${item.id}">🎙️ Voice</button>
+          <button class="btn btn-sm btn-primary" data-ai-copy="${item.id}">Copy AI Prompt</button>
+        </div>
       </div>
     </article>
   `).join("");
+
+  grid.querySelectorAll("[data-ai-voice]").forEach((btn) => {
+    btn.addEventListener("click", () => openVoiceModal(btn.dataset.aiVoice));
+  });
 
   grid.querySelectorAll("[data-ai-copy]").forEach((btn) => {
     btn.addEventListener("click", () => {
@@ -700,6 +775,223 @@ function escapeHtml(str = "") {
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;");
+}
+
+
+// --- Voice Capture (Free Browser Web Speech API) ---
+let recognition = null;
+let isListening = false;
+let voiceTargetItemId = null;
+
+function openVoiceModal(itemId = null) {
+  voiceTargetItemId = itemId;
+  const item = itemId ? state.items.find((i) => i.id === itemId) : null;
+  $("voiceTargetLabel").textContent = item
+    ? `Capturing voice for "${item.title}" (${item.platform}). Play the Reel on speakers or speak your takeaway aloud.`
+    : "Play the Reel/video on speakers or speak your summary aloud. Recall Studio transcribes live into your Notes & Prompt.";
+  $("voiceTranscriptInput").value = "";
+  $("voiceInterimText").textContent = "";
+  $("voiceStatusText").textContent = "Ready. Tap Start Listening, then play the Reel or speak.";
+  $("voiceModal").classList.add("open");
+}
+
+function closeVoiceModal() {
+  stopVoiceRecognition();
+  $("voiceModal").classList.remove("open");
+}
+
+function toggleVoiceRecognition() {
+  if (isListening) {
+    stopVoiceRecognition();
+  } else {
+    startVoiceRecognition();
+  }
+}
+
+function startVoiceRecognition() {
+  const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SpeechRec) {
+    $("voiceStatusText").textContent = "Speech recognition is not supported in this browser. Try Chrome, Edge, or Safari.";
+    showToast("Use Chrome, Edge, or Safari for free voice capture.");
+    return;
+  }
+
+  recognition = new SpeechRec();
+  recognition.lang = $("voiceLangSelect").value || "en-IN";
+  recognition.continuous = true;
+  recognition.interimResults = true;
+
+  recognition.onstart = () => {
+    isListening = true;
+    const btn = $("toggleVoiceRecBtn");
+    btn.className = "btn btn-recording";
+    btn.innerHTML = '<span class="rec-dot"></span> Stop Listening';
+    $("voiceStatusText").textContent = "Listening via microphone... Play the Reel out loud or speak clearly.";
+  };
+
+  recognition.onresult = (event) => {
+    let interim = "";
+    let finalChunk = "";
+    for (let i = event.resultIndex; i < event.results.length; i++) {
+      const txt = event.results[i][0].transcript;
+      if (event.results[i].isFinal) {
+        finalChunk += txt + " ";
+      } else {
+        interim += txt;
+      }
+    }
+    if (finalChunk) {
+      const box = $("voiceTranscriptInput");
+      box.value = (box.value ? box.value.trimEnd() + " " : "") + finalChunk.trim();
+    }
+    $("voiceInterimText").textContent = interim ? `Hearing: "${interim}"` : "";
+  };
+
+  recognition.onerror = (event) => {
+    const msg = event.error === "not-allowed"
+      ? "Microphone permission was denied. Allow mic access in your browser bar."
+      : `Voice capture stopped (${event.error}).`;
+    $("voiceStatusText").textContent = msg;
+    stopVoiceRecognition();
+  };
+
+  recognition.onend = () => {
+    if (isListening) {
+      stopVoiceRecognition();
+    }
+  };
+
+  try {
+    recognition.start();
+  } catch (err) {
+    $("voiceStatusText").textContent = "Could not start microphone: " + err.message;
+  }
+}
+
+function stopVoiceRecognition() {
+  isListening = false;
+  if (recognition) {
+    try { recognition.stop(); } catch {}
+    recognition = null;
+  }
+  const btn = $("toggleVoiceRecBtn");
+  if (btn) {
+    btn.className = "btn btn-primary";
+    btn.textContent = "🎙️ Start Listening";
+  }
+  if ($("voiceInterimText")) $("voiceInterimText").textContent = "";
+  if ($("voiceStatusText") && $("voiceTranscriptInput")?.value.trim()) {
+    $("voiceStatusText").textContent = "Capture stopped. Review the text below and click Create Text Prompt & Save.";
+  }
+}
+
+async function applyVoiceToTarget() {
+  stopVoiceRecognition();
+  const transcript = $("voiceTranscriptInput").value.trim();
+  if (!transcript) {
+    showToast("Capture or type some speech first.");
+    return;
+  }
+  const mode = $("voiceModeSelect").value;
+
+  if (!voiceTargetItemId) {
+    const formatted = buildPromptFromTranscript(transcript, mode, "saved link");
+    const notesBox = $("notesInput");
+    notesBox.value = notesBox.value ? `${notesBox.value.trim()}\n\n${formatted}` : formatted;
+    closeVoiceModal();
+    showToast("Voice prompt added to Notes — tap Save & Organize.");
+    return;
+  }
+
+  const item = state.items.find((i) => i.id === voiceTargetItemId);
+  if (!item) {
+    closeVoiceModal();
+    return;
+  }
+
+  const formatted = buildPromptFromTranscript(transcript, mode, item.platform);
+  item.notes = item.notes ? `${item.notes.trim()}\n\n${formatted}` : formatted;
+
+  const platformInfo = detectPlatform(item.url);
+  const org = autoOrganize({
+    url: item.url,
+    title: item.title,
+    notes: item.notes,
+    explicitCategory: item.category === "General" ? "Auto" : item.category,
+    explicitTags: item.tags || []
+  });
+  const proc = evaluateProcessingStatus({
+    platformInfo,
+    metadata: item.thumbnail ? { title: item.title } : null,
+    notes: item.notes,
+    extractedPrompts: org.extractedPrompts
+  });
+
+  item.category = org.category;
+  item.tags = org.tags;
+  item.extractedPrompts = org.extractedPrompts;
+  item.status = proc.status;
+  item.aiReason = proc.aiReason;
+
+  await persistActiveItems();
+  closeVoiceModal();
+  renderAll();
+  showToast(org.extractedPrompts.length ? "Voice captured & text prompt extracted!" : "Voice notes saved to card.");
+}
+
+// --- Inline Card Editor ---
+let editTargetItemId = null;
+
+function openEditModal(itemId) {
+  const item = state.items.find((i) => i.id === itemId);
+  if (!item) return;
+  editTargetItemId = itemId;
+  $("editTitleInput").value = item.title || "";
+  $("editCategoryInput").value = APP_CONFIG.DEFAULT_CATEGORIES.includes(item.category) ? item.category : "General";
+  $("editTagsInput").value = (item.tags || []).join(", ");
+  $("editNotesInput").value = item.notes || "";
+  $("editModal").classList.add("open");
+}
+
+function closeEditModal() {
+  editTargetItemId = null;
+  $("editModal").classList.remove("open");
+}
+
+async function saveEditedCard() {
+  const item = state.items.find((i) => i.id === editTargetItemId);
+  if (!item) return closeEditModal();
+
+  item.title = $("editTitleInput").value.trim() || item.title;
+  item.notes = $("editNotesInput").value.trim();
+  const explicitTags = $("editTagsInput").value.split(",").map((s) => s.trim()).filter(Boolean);
+  const explicitCategory = $("editCategoryInput").value;
+
+  const platformInfo = detectPlatform(item.url);
+  const org = autoOrganize({
+    url: item.url,
+    title: item.title,
+    notes: item.notes,
+    explicitCategory,
+    explicitTags
+  });
+  const proc = evaluateProcessingStatus({
+    platformInfo,
+    metadata: item.thumbnail ? { title: item.title } : null,
+    notes: item.notes,
+    extractedPrompts: org.extractedPrompts
+  });
+
+  item.category = org.category;
+  item.tags = org.tags;
+  item.extractedPrompts = org.extractedPrompts;
+  item.status = proc.status;
+  item.aiReason = proc.aiReason;
+
+  await persistActiveItems();
+  closeEditModal();
+  renderAll();
+  showToast("Card updated.");
 }
 
 init();

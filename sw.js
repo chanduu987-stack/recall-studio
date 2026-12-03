@@ -1,5 +1,5 @@
-// Recall Studio Service Worker — App Shell Cache
-const CACHE_NAME = "recall-studio-v1";
+// Recall Studio Service Worker — Network-First App Shell Cache (v2)
+const CACHE_NAME = "recall-studio-v3";
 const SHELL_ASSETS = [
   "./",
   "./index.html",
@@ -32,13 +32,17 @@ self.addEventListener("activate", (event) => {
 
 self.addEventListener("fetch", (event) => {
   const url = new URL(event.request.url);
-  // Only cache same-origin GET requests; let Google APIs and YouTube oEmbed hit network directly
   if (event.request.method !== "GET" || url.origin !== self.location.origin) {
     return;
   }
+  // Network-first so GitHub Pages updates appear immediately, with offline cache fallback
   event.respondWith(
-    caches.match(event.request).then((cached) =>
-      cached || fetch(event.request).catch(() => caches.match("./index.html"))
-    )
+    fetch(event.request)
+      .then((res) => {
+        const copy = res.clone();
+        caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy));
+        return res;
+      })
+      .catch(() => caches.match(event.request).then((c) => c || caches.match("./index.html")))
   );
 });
